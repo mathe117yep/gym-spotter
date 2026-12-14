@@ -7,7 +7,7 @@ import { GOALS, targetRange, dailyRemark, recentReports, lastWeekStart, goalProg
 import * as charts from './charts.js';
 import { MUSCLES, MUSCLE_LABEL, buildMatcher, keyOf } from './muscles.js';
 import { analyzeBalance } from './balance.js';
-import { compareWorkout, applyReasons, REASONS, REASON_LABEL } from './compare.js';
+import { compareWorkout, applyReasons, REASONS, REASON_LABEL, WHOLE_WORKOUT } from './compare.js';
 import { leaderboard, timeline, weekBoard } from './social.js';
 import { fieldsFor, ALL_FIELDS, TIPS, REMIND_DAYS, proportions, ratings } from './measure.js';
 import { deloadCheck, DELOAD_DAYS } from './deload.js';
@@ -278,6 +278,9 @@ function workoutReportHtml(r, workoutId) {
     </div>`;
 }
 
+// One of your own workouts, with its exercises and reasons.
+const workoutOf = async id => (await workoutsFor(me().id)).find(w => w.id === id);
+
 // Set while a "vs last time" report is on screen, so picking a reason redraws it in place.
 let refreshReport = null;
 
@@ -294,7 +297,8 @@ document.addEventListener('click', ev => {
     <h3>${esc(exercise)}</h3>
     <p class="hint">Why was it different today? Any reason keeps it in your volume but leaves it out of growth — and next time compares with your last normal session.</p>
     <div class="reason-options">${REASONS.map(([id, label]) => `
-      <label class="check reason-opt${id === 'skip' ? ' skip' : ''}"><input type="radio" name="reason" value="${id}"${id === current ? ' checked' : ''}> ${label}</label>`).join('')}
+      <label class="check reason-opt${id === 'skip' ? ' skip' : ''}"><input type="radio" name="reason" value="${id}"${id === current ? ' checked' : ''}>
+        <span>${label}${WHOLE_WORKOUT.has(id) ? '<small class="reason-whole">Marks every exercise in this workout as not counted</small>' : ''}</span></label>`).join('')}
     </div>
     <label>Note (optional)<input id="reason-note" maxlength="80" placeholder="e.g. keeping my back flat" value="${esc(note ?? '')}"></label>
     <p class="error-text" id="reason-error"></p>
@@ -317,16 +321,23 @@ document.addEventListener('click', ev => {
     const picked = dlg.querySelector('input[name=reason]:checked')?.value;
     if (!picked) { dlg.querySelector('#reason-error').textContent = 'Pick a reason first.'; return; }
     try {
-      await api.setReason(workoutId, key(exercise), picked, dlg.querySelector('#reason-note').value.trim() || null);
-      await done('Reason saved — not counted toward growth');
+      const whole = WHOLE_WORKOUT.has(picked);
+      const keys = whole ? [...new Set((await workoutOf(workoutId)).exercises.map(e => key(e.name)))] : [key(exercise)];
+      await api.setReason(workoutId, keys, picked, dlg.querySelector('#reason-note').value.trim() || null);
+      await done(whole ? 'Whole workout marked not counted' : 'Reason saved — not counted toward growth');
     } catch (e) {
       dlg.querySelector('#reason-error').textContent = `Couldn't save: ${e.message}`;
     }
   });
   dlg.querySelector('[data-act=clear]')?.addEventListener('click', async () => {
     try {
-      await api.clearReason(workoutId, key(exercise));
-      await done('Reason removed — counts toward growth again');
+      // Removing a whole-workout reason clears it from every exercise it was applied to.
+      const whole = WHOLE_WORKOUT.has(current);
+      const keys = whole
+        ? (await workoutOf(workoutId)).exercises.filter(e => e.excluded?.reason === current).map(e => key(e.name))
+        : [key(exercise)];
+      await api.clearReason(workoutId, keys.length ? keys : [key(exercise)]);
+      await done(whole ? 'Whole workout counts toward growth again' : 'Reason removed — counts toward growth again');
     } catch (e) {
       dlg.querySelector('#reason-error').textContent = `Couldn't save: ${e.message}`;
     }

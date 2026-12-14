@@ -257,10 +257,12 @@ export async function getAllReasons() {
   return fetchAll(() => db.from('exercise_reasons').select(REASON_COLUMNS).order('id'));
 }
 
-export async function setReason(workout_id, exercise_key, reason, note) {
-  check(await db.from('exercise_reasons').upsert({ workout_id, exercise_key, reason, note }, { onConflict: 'workout_id,exercise_key' }));
+// exercise_keys: one exercise, or every exercise in the workout for whole-workout reasons.
+export async function setReason(workout_id, exercise_keys, reason, note) {
+  const rows = exercise_keys.map(exercise_key => ({ workout_id, exercise_key, reason, note }));
+  check(await db.from('exercise_reasons').upsert(rows, { onConflict: 'workout_id,exercise_key' }));
 }
 
-export async function clearReason(workout_id, exercise_key) {
-  check(await db.from('exercise_reasons').delete().eq('workout_id', workout_id).eq('exercise_key', exercise_key));
+export async function clearReason(workout_id, exercise_keys) {
+  check(await db.from('exercise_reasons').delete().eq('workout_id', workout_id).in('exercise_key', exercise_keys));
 }

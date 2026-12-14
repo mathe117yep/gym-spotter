@@ -14,6 +14,8 @@ export const REASONS = [
   ['skip', "Don't count toward progression"],
 ];
 export const REASON_LABEL = Object.fromEntries(REASONS);
+// These describe the whole session, so they mark every exercise in the workout.
+export const WHOLE_WORKOUT = new Set(['light', 'skip']);
 
 // Mark each exercise that has a saved reason: ex.excluded = { reason, note }.
 export function applyReasons(workouts, rows) {

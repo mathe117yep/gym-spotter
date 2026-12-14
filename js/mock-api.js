@@ -284,14 +284,14 @@ export async function getAllReasons() {
   return state.reasons ?? [];
 }
 
-export async function setReason(workout_id, exercise_key, reason, note) {
+export async function setReason(workout_id, exercise_keys, reason, note) {
   mine(state.workouts.find(w => w.id === workout_id));
-  state.reasons = (state.reasons ?? []).filter(r => !(r.workout_id === workout_id && r.exercise_key === exercise_key));
-  state.reasons.push({ user_id: me.id, workout_id, exercise_key, reason, note });
+  state.reasons = (state.reasons ?? []).filter(r => !(r.workout_id === workout_id && exercise_keys.includes(r.exercise_key)));
+  for (const exercise_key of exercise_keys) state.reasons.push({ user_id: me.id, workout_id, exercise_key, reason, note });
   save();
 }
 
-export async function clearReason(workout_id, exercise_key) {
-  state.reasons = (state.reasons ?? []).filter(r => !(r.workout_id === workout_id && r.exercise_key === exercise_key && r.user_id === me.id));
+export async function clearReason(workout_id, exercise_keys) {
+  state.reasons = (state.reasons ?? []).filter(r => !(r.workout_id === workout_id && exercise_keys.includes(r.exercise_key) && r.user_id === me.id));
   save();
 }

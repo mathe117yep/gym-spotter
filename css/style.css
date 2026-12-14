@@ -454,3 +454,4 @@ dialog.top-sheet p { margin: 8px 0 4px; }
 .reason-opt.skip { color: var(--muted); }
 .cmp.excluded { --tone: var(--okay); }
 .cmp.excluded .cmp-tag { color: var(--okay); }
+.reason-whole { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
