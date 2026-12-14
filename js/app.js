@@ -7,8 +7,8 @@ import { GOALS, targetRange, dailyRemark, recentReports, lastWeekStart, goalProg
 import * as charts from './charts.js';
 import { MUSCLES, MUSCLE_LABEL, buildMatcher, keyOf } from './muscles.js';
 import { analyzeBalance } from './balance.js';
-import { compareWorkout } from './compare.js';
-import { leaderboard, timeline } from './social.js';
+import { compareWorkout, applyReasons, REASONS, REASON_LABEL } from './compare.js';
+import { leaderboard, timeline, weekBoard } from './social.js';
 import { fieldsFor, ALL_FIELDS, TIPS, REMIND_DAYS, proportions, ratings } from './measure.js';
 import { deloadCheck, DELOAD_DAYS } from './deload.js';
 
@@ -72,7 +72,11 @@ const setText = s => `${s.weight === 0 ? 'BW' : fmtWeight(s.weight)} × ${s.reps
 // Workouts are cached per user so switching tabs is instant. Own data is dropped after any change.
 const workoutCache = new Map();
 function workoutsFor(userId) {
-  if (!workoutCache.has(userId)) workoutCache.set(userId, api.getWorkouts(userId).catch(e => { workoutCache.delete(userId); throw e; }));
+  if (!workoutCache.has(userId)) {
+    const load = Promise.all([api.getWorkouts(userId), soft(api.getReasons(userId))])
+      .then(([workouts, reasons]) => applyReasons(workouts, reasons));
+    workoutCache.set(userId, load.catch(e => { workoutCache.delete(userId); throw e; }));
+  }
   return workoutCache.get(userId);
 }
 const dropMyCache = () => workoutCache.delete(me().id);
@@ -228,16 +232,27 @@ Logged using RepCount"></textarea>
     <div id="${id}-result"></div>`;
 }
 
-const VERDICT = { pr: '🏆 New best', up: '▲ Up', same: '● Matched', down: '▼ Down', new: 'First time' };
+const VERDICT = { pr: '🏆 New best', up: '▲ Up', same: '● Matched', down: '▼ Down', new: 'First time', excluded: '📝 Not counted' };
+
+// "Focused on form · keeping my back flat"
+const reasonText = r => `${REASON_LABEL[r.reason] ?? 'Other'}${r.note ? ` · ${r.note}` : ''}`;
+
+// The button that opens the reason picker for one exercise in one workout.
+const reasonButton = (workoutId, ex, cls = 'btn small') => `
+  <button class="${cls}" data-reason-workout="${workoutId}" data-reason-ex="${esc(ex.name)}"
+    data-reason-current="${esc(ex.excluded?.reason ?? '')}" data-reason-note="${esc(ex.excluded?.note ?? '')}">
+    ${ex.excluded ? 'Change reason' : 'Add a reason'}</button>`;
 
 // Exercise-by-exercise comparison with the last time each one was done.
-function workoutReportHtml(r) {
+function workoutReportHtml(r, workoutId) {
   const tally = [
     r.up && `<b class="up-text">${r.up} up${r.prs ? ` (🏆 ${plural(r.prs, 'new best')})` : ''}</b>`,
     r.same && `${r.same} matched`, r.down && `<b class="down-text">${r.down} down</b>`, r.fresh && `${r.fresh} first time`,
+    r.excluded && `${r.excluded} not counted`,
   ].filter(Boolean).join(' · ');
   const sets = list => list.map(s => esc(setText(s))).join(', ');
   const detail = e => {
+    if (e.verdict === 'excluded') return `<b>${esc(reasonText(e.reason))}</b> — counts toward volume, not growth. Next time compares with your last normal session.`;
     if (e.verdict === 'new') return "First time logging this one — today's sets are your baseline.";
     const { now, prev } = e;
     if (e.byReps) return `Best set ${now.maxReps} reps vs ${prev.maxReps} · ${now.totalReps} total reps vs ${prev.totalReps}.`;
@@ -251,15 +266,73 @@ function workoutReportHtml(r) {
     <div class="cmp-report">
       <h3>vs last time</h3>
       <p class="small">${tally}</p>
+      ${workoutId ? '<p class="hint">Went down on purpose (form, tempo, light day)? Tap <b>Add a reason</b> so it doesn\'t count against your growth.</p>' : ''}
       ${r.exercises.map(e => `
         <div class="cmp ${e.verdict}">
           <div class="row between"><b>${esc(e.name)}</b><span class="cmp-tag">${VERDICT[e.verdict]}</span></div>
-          ${e.verdict === 'new' ? '' : `<div class="cmp-sets"><span>Last · ${shortDate(e.lastDate)}</span>${sets(e.prev.sets)}</div>`}
+          ${e.prev ? `<div class="cmp-sets"><span>Last · ${shortDate(e.lastDate)}</span>${sets(e.prev.sets)}</div>` : ''}
           <div class="cmp-sets"><span>This workout</span>${sets(e.now.sets)}</div>
           <p class="small">${detail(e)}</p>
+          ${workoutId ? reasonButton(workoutId, { name: e.name, excluded: e.verdict === 'excluded' ? e.reason : null }, 'btn small ghost reason-btn') : ''}
         </div>`).join('')}
     </div>`;
 }
+
+// Set while a "vs last time" report is on screen, so picking a reason redraws it in place.
+let refreshReport = null;
+
+// Reason picker: any reason keeps the exercise in volume but out of growth.
+document.addEventListener('click', ev => {
+  const btn = ev.target.closest('[data-reason-ex]');
+  if (!btn) return;
+  ev.preventDefault();
+  const { reasonWorkout: workoutId, reasonEx: exercise, reasonCurrent: current, reasonNote: note } = btn.dataset;
+  const inReport = !!btn.closest('.cmp-report');
+  const dlg = document.createElement('dialog');
+  dlg.className = 'reason-picker tall';
+  dlg.innerHTML = `
+    <h3>${esc(exercise)}</h3>
+    <p class="hint">Why was it different today? Any reason keeps it in your volume but leaves it out of growth — and next time compares with your last normal session.</p>
+    <div class="reason-options">${REASONS.map(([id, label]) => `
+      <label class="check reason-opt${id === 'skip' ? ' skip' : ''}"><input type="radio" name="reason" value="${id}"${id === current ? ' checked' : ''}> ${label}</label>`).join('')}
+    </div>
+    <label>Note (optional)<input id="reason-note" maxlength="80" placeholder="e.g. keeping my back flat" value="${esc(note ?? '')}"></label>
+    <p class="error-text" id="reason-error"></p>
+    <div class="row">
+      ${current ? '<button class="btn danger grow" data-act="clear">Remove</button>' : ''}
+      <button class="btn grow" data-act="cancel">Cancel</button>
+      <button class="btn primary grow" data-act="save">Save</button>
+    </div>`;
+  document.body.append(dlg);
+  const close = () => { dlg.close(); dlg.remove(); };
+  const done = async message => {
+    dropMyCache();
+    close();
+    toast(message);
+    if (inReport && refreshReport) await refreshReport(); else route();
+  };
+  dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });
+  dlg.querySelector('[data-act=cancel]').addEventListener('click', close);
+  dlg.querySelector('[data-act=save]').addEventListener('click', async () => {
+    const picked = dlg.querySelector('input[name=reason]:checked')?.value;
+    if (!picked) { dlg.querySelector('#reason-error').textContent = 'Pick a reason first.'; return; }
+    try {
+      await api.setReason(workoutId, key(exercise), picked, dlg.querySelector('#reason-note').value.trim() || null);
+      await done('Reason saved — not counted toward growth');
+    } catch (e) {
+      dlg.querySelector('#reason-error').textContent = `Couldn't save: ${e.message}`;
+    }
+  });
+  dlg.querySelector('[data-act=clear]')?.addEventListener('click', async () => {
+    try {
+      await api.clearReason(workoutId, key(exercise));
+      await done('Reason removed — counts toward growth again');
+    } catch (e) {
+      dlg.querySelector('#reason-error').textContent = `Couldn't save: ${e.message}`;
+    }
+  });
+  dlg.showModal();
+});
 
 function mountPasteBox(id, existing) {
   const text = document.getElementById(`${id}-text`);
@@ -287,13 +360,26 @@ function mountPasteBox(id, existing) {
     btn.disabled = true;
     btn.textContent = 'Logging…';
     try {
-      await api.addWorkouts(toSave);
+      const ids = await api.addWorkouts(toSave);
       dropMyCache();
       toSave.forEach(w => loggedDates.add(w.date));
       const sets = toSave.reduce((n, w) => n + w.exercises.reduce((m, e) => m + e.sets.length, 0), 0);
       const sorted = [...toSave].sort((a, b) => a.date.localeCompare(b.date));
       // One workout pasted -> compare it with last time. A history dump gets the plain list.
-      const report = workouts.length === 1 ? compareWorkout(toSave[0], await workoutsFor(me().id)) : null;
+      let report = null, savedId = null;
+      if (workouts.length === 1) {
+        const all = await workoutsFor(me().id);
+        const saved = all.find(w => w.id === ids?.[0]) ?? toSave[0];
+        savedId = saved.id ?? null;
+        report = compareWorkout(saved, all);
+        // After a reason is picked, redraw just this report.
+        refreshReport = async () => {
+          const fresh = await workoutsFor(me().id);
+          const w = fresh.find(x => x.id === savedId);
+          const el = out.querySelector('.cmp-report');
+          if (w && el) el.outerHTML = workoutReportHtml(compareWorkout(w, fresh), savedId);
+        };
+      }
       out.innerHTML = `
         <div class="notice ok">
           ✓ Logged <b>${plural(toSave.length, 'workout')}</b> and <b>${plural(sets, 'set')}</b>
@@ -301,7 +387,7 @@ function mountPasteBox(id, existing) {
           ${skipped ? `<br>Skipped ${plural(skipped, 'workout')} on dates you'd already logged.` : ''}
         </div>
         ${warningList(warnings)}
-        ${report ? workoutReportHtml(report) : `
+        ${report ? workoutReportHtml(report, savedId) : `
         <div class="preview-list">
           ${sorted.slice(0, 50).map(w => `
             <details class="preview-item">
@@ -869,7 +955,12 @@ async function dashboardView(profile) {
 
     ${squat || bench ? `<section class="card"><h3>Squat & bench (est. 1RM)</h3><div class="chart"><canvas id="c-lifts"></canvas></div></section>` : ''}
     ${bw && bw.trend.length > 1 ? `<section class="card" id="weight-chart"><h3>Body weight</h3><div class="chart"><canvas id="c-weight"></canvas></div></section>` : ''}
-    ${workouts.length ? `<section class="card"><h3>Weekly volume</h3><p class="hint">Total pounds moved (weight × reps), last 12 weeks.</p><div class="chart short"><canvas id="c-volume"></canvas></div></section>` : ''}
+    ${workouts.length ? `
+      <section class="card" id="volume-growth">
+        <h3>Weekly volume &amp; growth</h3>
+        <p class="hint">Bar height = pounds moved that week. Color = how much stronger you got vs last time: green stronger, red weaker, light gray flat, dark gray nothing to compare yet.</p>
+        <div class="chart"><canvas id="c-volume"></canvas></div>
+      </section>` : ''}
     ${balance ? balanceHtml(balance, own, profile) : ''}
     ${own ? measurementsHtml(profile, measures, own) : ''}
     ${own ? measureDialogHtml(profile, lastMeasure) : ''}
@@ -911,7 +1002,11 @@ async function dashboardView(profile) {
           { label: '7-day avg', color: charts.COLORS.weight, dots: false, points: bw.trend.map(p => ({ date: p.date, value: p.avg })) },
         ]);
       }
-      if (workouts.length) charts.weekBars(document.getElementById('c-volume'), weeks.map(w => ({ start: w.start, value: w.volume })), 'Volume', ' lb');
+      if (workouts.length) {
+        charts.growthBars(document.getElementById('c-volume'), weeks.map(w => ({
+          start: w.start, volume: w.volume, growth: weekBoard([profile], workouts, w.start)[0].growth,
+        })));
+      }
 
       const pick = document.getElementById('ex-pick');
       if (pick) {
@@ -1022,7 +1117,8 @@ async function workoutView(profile, id) {
       </div>
       ${w.exercises.map(ex => `
         <section class="card">
-          <h3>${esc(ex.name)}</h3>
+          <div class="row between"><h3>${esc(ex.name)}</h3>${own ? reasonButton(w.id, ex, 'btn small ghost') : ''}</div>
+          ${ex.excluded ? `<p class="reason-tag">📝 ${esc(reasonText(ex.excluded))} · not counted toward growth</p>` : ''}
           ${ex.sets.map((s, i) => {
             const est = e1rm(s.weight, s.reps);
             return `<div class="set"><span class="muted">${i + 1}</span><b>${esc(setText(s))}</b><span class="note">${esc(s.note ?? '')}</span>${est && s.reps > 1 ? `<span class="muted small">~${round(est)}</span>` : ''}</div>`;
@@ -1330,6 +1426,7 @@ function timelineHtml(events, avatars) {
             <div><b>${nameOf(e.profile)}</b> ${esc(e.text)}</div>
             ${e.sub ? `<div class="muted small">${esc(e.sub)}</div>` : ''}
             ${e.prs?.length ? `<div class="small gold">🏆 New best: ${e.prs.map(esc).join(', ')}</div>` : ''}
+            ${e.reasons?.length ? `<div class="small muted">📝 ${e.reasons.map(esc).join(' · ')}</div>` : ''}
             <div class="tl-when">${relDay(e.date)}</div>
           </div>`;
         return e.workoutId
@@ -1340,9 +1437,10 @@ function timelineHtml(events, avatars) {
 }
 
 async function buddiesView() {
-  const [{ profiles, bodyweights }, allWorkouts, plans, deloads, exMap] = await Promise.all([
-    api.getBuddyData(), api.getAllWorkouts(), soft(api.listAllPlans()), soft(api.getAllDeloads()), exerciseMap(),
+  const [{ profiles, bodyweights }, rawWorkouts, reasons, plans, deloads, exMap] = await Promise.all([
+    api.getBuddyData(), api.getAllWorkouts(), soft(api.getAllReasons()), soft(api.listAllPlans()), soft(api.getAllDeloads()), exerciseMap(),
   ]);
+  const allWorkouts = applyReasons(rawWorkouts, reasons);
   const crew = profiles.filter(p => p.onboarded);
   const avatars = await avatarsFor(crew);
   const board = leaderboard(crew, allWorkouts);

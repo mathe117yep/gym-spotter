@@ -1,5 +1,28 @@
 // "How did today compare?" — each exercise in a workout vs the last time it was done.
+// An exercise given a reason (form focus, light day, ...) is "excluded": it still counts as
+// volume, but it's left out of growth and never used as anyone's "last time".
 import { e1rm, key } from './stats.js';
+
+export const REASONS = [
+  ['form', 'Focused on form'],
+  ['tempo', 'Paused or tempo reps'],
+  ['light', 'Light day or deload'],
+  ['tired', 'Tired, sick or poor sleep'],
+  ['sore', 'Sore or minor injury'],
+  ['variation', 'New variation or equipment'],
+  ['other', 'Other'],
+  ['skip', "Don't count toward progression"],
+];
+export const REASON_LABEL = Object.fromEntries(REASONS);
+
+// Mark each exercise that has a saved reason: ex.excluded = { reason, note }.
+export function applyReasons(workouts, rows) {
+  const byKey = new Map(rows.map(r => [`${r.workout_id}|${r.exercise_key}`, r]));
+  for (const w of workouts) {
+    for (const ex of w.exercises) ex.excluded = byKey.get(`${w.id}|${key(ex.name)}`) ?? null;
+  }
+  return workouts;
+}
 
 const summarize = sets => {
   const weighted = sets.some(s => s.weight > 0);
@@ -52,18 +75,23 @@ export function compareWorkout(workout, allWorkouts) {
   const exercises = workout.exercises.map(ex => {
     const k = key(ex.name);
     const now = summarize(ex.sets);
-    const last = earlier.find(w => w.exercises.some(e => key(e.name) === k));
+    const counted = e => key(e.name) === k && !e.excluded;
+    const last = earlier.find(w => w.exercises.some(counted));
+    const prev = last ? summarize(last.exercises.filter(counted).flatMap(e => e.sets)) : null;
+    if (ex.excluded) return { name: ex.name, verdict: 'excluded', reason: ex.excluded, now, prev, lastDate: last?.date };
     if (!last) return { name: ex.name, verdict: 'new', now };
-    const prev = summarize(last.exercises.filter(e => key(e.name) === k).flatMap(e => e.sets));
     let priorBest = null;
     for (const w of earlier) {
       for (const e of w.exercises) {
-        if (key(e.name) !== k) continue;
+        if (!counted(e)) continue;
         for (const s of e.sets) { const v = e1rm(s.weight, s.reps); if (v != null && (priorBest == null || v > priorBest)) priorBest = v; }
       }
     }
     return { name: ex.name, lastDate: last.date, now, prev, priorBest, ...judge(now, prev, priorBest) };
   });
   const count = v => exercises.filter(e => e.verdict === v).length;
-  return { date: workout.date, exercises, up: count('up') + count('pr'), prs: count('pr'), down: count('down'), same: count('same'), fresh: count('new') };
+  return {
+    date: workout.date, exercises, up: count('up') + count('pr'), prs: count('pr'), down: count('down'),
+    same: count('same'), fresh: count('new'), excluded: count('excluded'),
+  };
 }

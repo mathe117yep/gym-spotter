@@ -106,6 +106,7 @@ export async function addWorkouts(parsed) {
   const rows = parsed.map(w => ({ id: crypto.randomUUID(), workout_date: w.date }));
   for (let i = 0; i < rows.length; i += 500) check(await db.from('workouts').insert(rows.slice(i, i + 500)));
   await insertSets(parsed.flatMap((w, i) => setRowsFor(rows[i].id, w.exercises)));
+  return rows.map(r => r.id);
 }
 
 export async function replaceWorkout(id, parsed) {
@@ -243,4 +244,23 @@ export async function addDeload(started_on) {
 
 export async function deleteDeload(id) {
   check(await db.from('deloads').delete().eq('id', id));
+}
+
+// Reasons on exercises ("focused on form" ...): left out of growth, still count as volume.
+const REASON_COLUMNS = 'workout_id, exercise_key, reason, note';
+
+export async function getReasons(userId) {
+  return check(await db.from('exercise_reasons').select(REASON_COLUMNS).eq('user_id', userId));
+}
+
+export async function getAllReasons() {
+  return fetchAll(() => db.from('exercise_reasons').select(REASON_COLUMNS).order('id'));
+}
+
+export async function setReason(workout_id, exercise_key, reason, note) {
+  check(await db.from('exercise_reasons').upsert({ workout_id, exercise_key, reason, note }, { onConflict: 'workout_id,exercise_key' }));
+}
+
+export async function clearReason(workout_id, exercise_key) {
+  check(await db.from('exercise_reasons').delete().eq('workout_id', workout_id).eq('exercise_key', exercise_key));
 }

@@ -1,6 +1,6 @@
 // The crew side of the app: weekly leaderboard and the activity timeline.
 import { key, weekStart, todayIso, toTime, SQUAT, BENCH } from './stats.js';
-import { compareWorkout } from './compare.js';
+import { compareWorkout, REASON_LABEL } from './compare.js';
 import { MUSCLE_LABEL } from './muscles.js';
 import { GOALS, planSummary } from './coach.js';
 
@@ -45,7 +45,7 @@ export function workoutType(workout, match) {
 // scale as an estimated max (Epley's 1 + reps/30) so +2 reps doesn't swamp +5 lb on bench.
 const repFactor = r => 1 + r / 30;
 function exerciseGrowth(e) {
-  if (e.verdict === 'new') return null;
+  if (e.verdict === 'new' || e.verdict === 'excluded') return null;
   const { now, prev } = e;
   let g = null;
   if (now.best != null && prev.best != null) g = (now.best - prev.best) / prev.best;
@@ -110,6 +110,7 @@ export function timeline({ profiles, allWorkouts, plans, bodyweights, deloads, m
       const prs = compareWorkout(w, mine).exercises.filter(e => e.verdict === 'pr').map(e => e.name);
       add(p, w.date, 'workout', `logged ${type ? `a ${type.toLowerCase()} workout` : 'a workout'}`, {
         sub: top.length ? top.join(', ') : `${w.exercises.length} exercises`, prs, at: w.created_at, workoutId: w.id,
+        reasons: w.exercises.filter(e => e.excluded).map(e => `${e.name} · ${REASON_LABEL[e.excluded.reason] ?? 'Other'}`),
       });
       for (const m of maxes) add(p, w.date, 'max', `hit a ${m.weight} lb ${m.lift} max 🏆`, { workoutId: w.id, at: w.created_at });
     }

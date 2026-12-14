@@ -134,12 +134,14 @@ function insertSets(workoutId, exercises) {
 
 export async function addWorkouts(parsed) {
   await wait();
-  for (const w of parsed) {
+  const ids = parsed.map(w => {
     const id = uid();
     state.workouts.push({ id, user_id: me.id, workout_date: w.date });
     insertSets(id, w.exercises);
-  }
+    return id;
+  });
   save();
+  return ids;
 }
 
 export async function replaceWorkout(id, parsed) {
@@ -271,5 +273,25 @@ export async function addDeload(started_on) {
 export async function deleteDeload(id) {
   mine(state.deloads.find(d => d.id === id));
   state.deloads = state.deloads.filter(d => d.id !== id);
+  save();
+}
+
+export async function getReasons(userId) {
+  return (state.reasons ?? []).filter(r => r.user_id === userId);
+}
+
+export async function getAllReasons() {
+  return state.reasons ?? [];
+}
+
+export async function setReason(workout_id, exercise_key, reason, note) {
+  mine(state.workouts.find(w => w.id === workout_id));
+  state.reasons = (state.reasons ?? []).filter(r => !(r.workout_id === workout_id && r.exercise_key === exercise_key));
+  state.reasons.push({ user_id: me.id, workout_id, exercise_key, reason, note });
+  save();
+}
+
+export async function clearReason(workout_id, exercise_key) {
+  state.reasons = (state.reasons ?? []).filter(r => !(r.workout_id === workout_id && r.exercise_key === exercise_key && r.user_id === me.id));
   save();
 }

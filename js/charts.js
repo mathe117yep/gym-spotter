@@ -72,6 +72,64 @@ export function lineChart(canvas, series, unit = ' lb') {
   });
 }
 
+// Green = stronger, red = weaker, light gray = flat, dark gray = nothing to compare.
+export function growthColor(g) {
+  if (g == null) return 'rgba(110, 110, 110, 0.55)';
+  if (Math.abs(g) < 0.3) return 'rgba(180, 178, 169, 0.8)';
+  const a = Math.min(1, 0.45 + Math.abs(g) / 3);
+  return g > 0 ? `rgba(76, 217, 123, ${a})` : `rgba(255, 92, 108, ${a})`;
+}
+const pctText = g => `${g > 0 ? '+' : g < 0 ? '−' : ''}${Math.abs(g).toFixed(1)}%`;
+
+// rows: [{ start: ms, volume, growth: % or null }] — height is volume, color is growth.
+export function growthBars(canvas, rows) {
+  const opts = baseOptions(' lb');
+  opts.plugins.legend.display = false;
+  opts.plugins.tooltip.callbacks.title = items => `Week of ${shortDate(items[0].parsed.x)}`;
+  opts.plugins.tooltip.callbacks.label = item => {
+    const r = rows[item.dataIndex];
+    return [`Volume: ${Math.round(r.volume).toLocaleString()} lb`, `Growth: ${r.growth == null ? 'nothing to compare' : pctText(r.growth)}`];
+  };
+  const halfWeek = 3.5 * 86400000;
+  opts.scales.x.min = rows[0].start - halfWeek;
+  opts.scales.x.max = rows[rows.length - 1].start + halfWeek;
+  opts.scales.y.beginAtZero = true;
+  opts.scales.y.grace = '14%'; // room for the % labels
+  opts.scales.y.ticks.callback = v => (v >= 1000 ? `${Math.round(v / 1000)}k` : v);
+  const labels = {
+    id: 'growthLabels',
+    afterDatasetsDraw(chart) {
+      const { ctx } = chart;
+      ctx.save();
+      ctx.font = '600 10px -apple-system, Segoe UI, Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      chart.getDatasetMeta(0).data.forEach((bar, i) => {
+        const r = rows[i];
+        // Flat weeks skip the label so neighbours don't collide; the tooltip still has it.
+        if (!r.volume || r.growth == null || Math.abs(r.growth) < 0.3) return;
+        ctx.fillStyle = r.growth > 0 ? '#4cd97b' : '#ff5c6c';
+        ctx.fillText(pctText(r.growth), bar.x, bar.y - 5);
+      });
+      ctx.restore();
+    },
+  };
+  return make(canvas, {
+    type: 'bar',
+    data: {
+      datasets: [{
+        label: 'Volume',
+        data: rows.map(r => ({ x: r.start, y: r.volume })),
+        backgroundColor: rows.map(r => growthColor(r.growth)),
+        borderRadius: 4,
+        barThickness: 'flex',
+        maxBarThickness: 22,
+      }],
+    },
+    options: opts,
+    plugins: [labels],
+  });
+}
+
 // bars: [{ start: ms, value }]
 export function weekBars(canvas, bars, label, unit = '') {
   const opts = baseOptions(unit);
