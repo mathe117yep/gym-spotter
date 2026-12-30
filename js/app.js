@@ -158,7 +158,7 @@ function loginView() {
   return {
     html: `
       <form class="login" id="login">
-        <div class="brand-big"><img src="icons/logo.png" alt=""><h1>Gym Spotter</h1><p>Log it. Track it. Get roasted.</p></div>
+        <div class="brand-big"><img src="icons/logo.png?v=2" alt=""><h1>Gym Spotter</h1><p>Log it. Track it. Get roasted.</p></div>
         ${demo ? '<p class="hint center">Demo mode — try <b>lifter</b> / <b>0000</b>, or <b>demo1</b> / <b>1111</b> to see first-time setup.</p>' : ''}
         <label>User ID<input name="userid" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
         <label>PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="current-password" required></label>
