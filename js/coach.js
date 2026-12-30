@@ -148,6 +148,55 @@ export function recentReports(goal, bodyweights, today, weeks = 8) {
   return out;
 }
 
+// Monthly review. Fits a straight line through every weigh-in of a calendar month, so one
+// heavy or light day barely moves the result. Only counts days since the current plan began.
+const MONTH_MIN_COUNT = 8;  // fewer weigh-ins, or a shorter stretch, is too noisy to judge
+const MONTH_MIN_DAYS = 18;
+
+const monthOf = (iso, back) => {
+  const [y, m] = iso.split('-').map(Number);
+  const d = new Date(y, m - 1 - back, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+export const lastMonth = today => monthOf(today, 1);
+
+// `month` is "YYYY-MM".
+export function monthlyReport(goal, bodyweights, month, startedOn) {
+  if (!goal) return null;
+  const list = byDate(bodyweights).filter(b => b.date.startsWith(month) && (!startedOn || b.date >= startedOn));
+  if (list.length < MONTH_MIN_COUNT) return null;
+  const x = list.map(b => Math.round((toTime(b.date) - toTime(list[0].date)) / DAY));
+  const days = x[x.length - 1];
+  if (days < MONTH_MIN_DAYS) return null;
+
+  const mx = x.reduce((s, n) => s + n, 0) / x.length, my = avg(list);
+  const slope = list.reduce((s, b, i) => s + (x[i] - mx) * (b.weight - my), 0) / x.reduce((s, n) => s + (n - mx) ** 2, 0);
+  const startWeight = my - slope * mx;
+  const perWeek = slope * 7;
+  const pct = (perWeek / startWeight) * 100;
+  const verdict = judge(goal, pct);
+  // Rounded first so the change always matches the two weights on screen.
+  const shownStart = r1(startWeight), shownEnd = r1(startWeight + slope * days);
+  return {
+    month, startWeight: shownStart, endWeight: shownEnd, change: r1(shownEnd - shownStart), perWeek, pct,
+    from: list[0].date, to: list[list.length - 1].date, count: list.length,
+    target: targetRange(goal, startWeight),
+    thin: list.length < 15,
+    ...verdict,
+    advice: verdict.advice.replace(' if next week looks the same', ''),
+  };
+}
+
+// The most recent finished month first.
+export function recentMonths(goal, bodyweights, today, startedOn, months = 12) {
+  const out = [];
+  for (let k = 1; k <= months; k++) {
+    const r = monthlyReport(goal, bodyweights, monthOf(today, k), startedOn);
+    if (r) out.push(r);
+  }
+  return out;
+}
+
 export const lastWeekStart = today => addDays(weekStart(today), -7);
 
 // Change in 7-day average body weight since the goal started (null change = no weigh-ins since).

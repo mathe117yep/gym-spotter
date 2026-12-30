@@ -3,7 +3,7 @@ import {
   SQUAT, BENCH, key, e1rm, round, todayIso, daysAgo, sortByDate,
   exerciseSeries, liftSummary, personalRecords, weeklySummary, weightSummary, testedMax,
 } from './stats.js';
-import { GOALS, targetRange, dailyRemark, recentReports, lastWeekStart, goalProgress, planSummary } from './coach.js';
+import { GOALS, targetRange, dailyRemark, recentReports, lastWeekStart, recentMonths, lastMonth, goalProgress, planSummary } from './coach.js';
 import * as charts from './charts.js';
 import { MUSCLES, MUSCLE_LABEL, buildMatcher, keyOf } from './muscles.js';
 import { analyzeBalance } from './balance.js';
@@ -918,6 +918,10 @@ async function dashboardView(profile) {
   const mondayReport = own && profile.goal && new Date().getDay() === 1
     ? recentReports(profile.goal, bodyweights, today, 1).find(r => r.start === lastWeekStart(today))
     : null;
+  // First three days of a month: the review of the month that just ended.
+  const monthReview = own && profile.goal && Number(today.slice(8)) <= 3
+    ? recentMonths(profile.goal, bodyweights, today, profile.goal_started_on, 1)[0]
+    : null;
 
   const html = `
     ${own ? '' : '<a class="back" href="#/buddies">‹ Buddies</a>'}
@@ -940,6 +944,7 @@ async function dashboardView(profile) {
              <a class="muted small" href="#/weight">Weight log ›</a>`}
         ${todayBw ? remarkHtml(dailyRemark(profile.goal, bodyweights, today)) : ''}
       </section>
+      ${todayBw && monthReview ? `<section class="card"><div class="row between"><h3>Monthly review</h3><a class="small" href="#/plan">Plan ›</a></div>${monthHtml(monthReview)}</section>` : ''}
       ${todayBw && mondayReport ? `<section class="card"><div class="row between"><h3>Weekly report</h3><a class="small" href="#/plan">Plan ›</a></div>${reportHtml(mondayReport)}</section>` : ''}
       ${deload?.active ? deloadBannerHtml(deload) : ''}
       ${measureDue ? `
@@ -1215,6 +1220,22 @@ function reportHtml(r) {
     </div>`;
 }
 
+const monthName = month => new Date(month + '-01T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+function monthHtml(r) {
+  return `
+    <div class="report ${r.status}">
+      <div class="row between"><b class="report-head">${esc(r.headline)}</b><span class="muted small">${monthName(r.month)}</span></div>
+      <div class="report-nums">
+        <div><span class="tile-label">${weekLabel(r.from + 'T12:00')}</span><b>${fmtWeight(r.startWeight)}</b></div>
+        <div><span class="tile-label">${weekLabel(r.to + 'T12:00')}</span><b>${fmtWeight(r.endWeight)}</b></div>
+        <div><span class="tile-label">Change</span><b class="delta">${signedLb(r.change)} lb</b><span class="muted small">${signedLb(r.perWeek)} lb a week</span></div>
+      </div>
+      <p>${esc(r.advice)}</p>
+      <p class="hint">Based on the trend through all ${r.count} weigh-ins, so the weights can differ a little from what the scale said. Target for you: ${esc(r.target)} a week.${r.thin ? ' Weigh in more often for a sharper read.' : ''}</p>
+    </div>`;
+}
+
 const monthYear = iso => new Date(iso + 'T12:00').toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
 
 // One finished plan: "Bulk  Mar 2026 – Aug 2026" with weight, pace and lift changes.
@@ -1252,13 +1273,16 @@ async function planView() {
   const reports = goal ? recentReports(goal, bodyweights, today) : [];
   const latest = reports[0]?.start === lastWeekStart(today) ? reports[0] : null;
   const past = reports.filter(r => r !== latest);
+  const months = goal ? recentMonths(goal, bodyweights, today, me().goal_started_on) : [];
+  const latestMonth = months[0]?.month === lastMonth(today) ? months[0] : null;
+  const pastMonths = months.filter(r => r !== latestMonth);
 
   return {
     html: `
       <div class="page-title"><h2>Plan</h2></div>
       <section class="card">
         <h3>Body composition</h3>
-        <p class="hint">Pick your goal. Every weigh-in gets feedback based on it, and each Monday's weigh-in comes with a weekly report.</p>
+        <p class="hint">Pick your goal. Every weigh-in gets feedback based on it, and each Monday's weigh-in comes with a weekly report. A monthly review follows on the 1st.</p>
         <div class="goal-options">
           ${Object.entries(GOALS).map(([k, g]) => `
             <button class="goal-opt${goal === k ? ' active' : ''}" data-goal="${k}">
@@ -1273,6 +1297,19 @@ async function planView() {
             <p class="hint">${goalLine(me(), bodyweights)}. Buddies see this on their Buddies tab.</p>
             <button class="btn small" id="end-plan">End ${GOALS[goal].label.toLowerCase()}</button>
           </div>` : ''}
+      </section>
+
+      <section class="card">
+        <h3>Monthly review</h3>
+        <p class="hint">The more accurate one. A month of weigh-ins evens out water and food swings, so if it disagrees with a weekly report, go with this.</p>
+        ${!goal ? '<p class="empty">Pick a goal above to start getting reviews.</p>'
+          : latestMonth ? monthHtml(latestMonth)
+          : '<p class="empty">Your next review shows up on the 1st. It needs at least 8 weigh-ins spread over about 3 weeks of the month, since your plan started.</p>'}
+        ${pastMonths.map(r => `
+          <div class="list-row static">
+            <span>${monthName(r.month)}<div class="muted small">${fmtWeight(r.startWeight)} → ${fmtWeight(r.endWeight)} lb</div></span>
+            <span class="report-chip ${r.status}">${signedLb(r.change)} lb · ${esc(r.headline)}</span>
+          </div>`).join('')}
       </section>
 
       <section class="card">
